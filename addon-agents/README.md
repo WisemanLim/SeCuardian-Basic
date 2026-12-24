@@ -142,7 +142,7 @@ from app.addon_sdk import (
 | `version` | ✓ | SemVer — 재업로드 시 버전 비교에 사용 |
 | `agent_type` | ✓ | 아래 10종 표 참조 |
 | `categories` | | 카탈로그 분류 (`security`, `utilities`, `template` 등) |
-| `dependencies.python` | | pip 스펙 목록 — 설치 시 `uv pip install` 자동 실행 (`--dry-run` 선검사, `ADDON_DEPS_ALLOWLIST` 허용목록, `ADDON_DEPS_FIND_LINKS` 오프라인 wheel) |
+| `dependencies.python` | | pip 스펙 목록 — 설치 시 `uv pip install` 자동 실행 (`--dry-run` 선검사, `ADDON_DEPS_ALLOWLIST` 허용목록 — 비어 있으면 신규 설치 거부, `ADDON_DEPS_FIND_LINKS` 오프라인 wheel) |
 | `requires.core` / `requires.sdk` | | 코어(`core_version=2.0.0`)/SDK(`1.0.0`) 최소 버전 |
 | `requires.agents` | | 선행 Agent 키 목록 — 미충족 시 409 + 설치 순서 안내 |
 | `tables_owned` | | Agent 소유 테이블 — **삭제 시 DROP 대상** |
@@ -264,7 +264,7 @@ worker 소스를 저장소에 두는 경우 repo 루트의 `make worker-package`
 | 보안 | 업로드된 Python 은 API 프로세스에서 실행됨 — scan_zip CRITICAL 차단 + supervisor/admin 전용 설치 |
 | 파일 크기 | zip 최대 10MB (`ADDON_MAX_ZIP_MB`) |
 | 프론트 반영 | `ADDON_WEB_REBUILD=none(기본)\|compose\|webhook` — 기본값은 재빌드 없음 (docker.sock 미마운트) |
-| 의존성 | `ADDON_DEPS_INSTALL`(기본 true) · `ADDON_DEPS_ALLOWLIST` · `ADDON_DEPS_FIND_LINKS` (config: `addon_deps_*`) |
+| 의존성 | `ADDON_DEPS_INSTALL`(기본 true) · `ADDON_DEPS_ALLOWLIST`(기본 빈 값 = 신규 패키지 거부, `*` = 전체 허용, `이름 @ URL` 스펙 불가) · `ADDON_DEPS_FIND_LINKS` (config: `addon_deps_*`) |
 | 격리 | `governance.isolation_required=true` Agent 는 설치 확인 단계 + `required_env` 전량 필수 |
 
 ---

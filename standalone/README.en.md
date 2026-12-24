@@ -373,10 +373,10 @@ MCP (Model Context Protocol) JSON-RPC 2.0 with Streamable HTTP transport.
 
 | Path | Method | Description | Auth |
 |------|--------|-------------|------|
-| `/mcp` | POST | Global MCP (all active Addon tools) | Bearer (optional) |
-| `/mcp/guide` | GET | Global MCP guide + client configs | None |
-| `/mcp/{agent_key}` | POST | Per-agent MCP (specific Agent tools only) | Bearer (optional) |
-| `/mcp/{agent_key}/guide` | GET | Per-agent guide + client configs | None |
+| `/mcp` | POST | Global MCP (all active Addon tools) | Bearer |
+| `/mcp/guide` | GET | Global MCP guide + client configs | Bearer |
+| `/mcp/{agent_key}` | POST | Per-agent MCP (specific Agent tools only) | Bearer |
+| `/mcp/{agent_key}/guide` | GET | Per-agent guide + client configs | Bearer |
 
 ### 5-2. MCP JSON-RPC message format
 
@@ -395,6 +395,7 @@ MCP clients must call `initialize` on first connection.
 
 ```bash
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
 ```
@@ -425,11 +426,13 @@ Response:
 ```bash
 # Global endpoint — all active Addon + base Agent tools
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
 # Per-agent endpoint — example Agent tools only
 curl -X POST http://localhost:8001/mcp/example \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 ```
@@ -501,12 +504,14 @@ Response:
 ```bash
 # List resources
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":4,"method":"resources/list","params":{}}'
 # {"result": {"resources": [{"uri": "domain://context", "name": "Domain Context", "mimeType": "text/plain"}]}}
 
 # Read a resource
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"domain://context"}}'
 ```
@@ -516,12 +521,14 @@ curl -X POST http://localhost:8001/mcp \
 ```bash
 # List prompts
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":6,"method":"prompts/list","params":{}}'
 # {"result": {"prompts": [{"name": "system", "description": "Agent system prompt"}]}}
 
 # Get system prompt
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":7,"method":"prompts/get","params":{"name":"system"}}'
 ```
@@ -530,10 +537,10 @@ curl -X POST http://localhost:8001/mcp \
 
 ```bash
 # Global guide — MCP URL, active tool list, client configs
-curl http://localhost:8001/mcp/guide
+curl http://localhost:8001/mcp/guide -H "Authorization: Bearer $TOKEN"
 
 # Per-agent guide — includes auto-assigned proxy port
-curl http://localhost:8001/mcp/example/guide
+curl http://localhost:8001/mcp/example/guide -H "Authorization: Bearer $TOKEN"
 ```
 
 ### 5-9. Register MCP Agent with Main System
@@ -570,9 +577,10 @@ import asyncio
 import httpx
 
 BASE = "http://localhost:8001"
+HEADERS = {"Authorization": "Bearer YOUR_TOKEN"}
 
 async def call_mcp_tool(tool_name: str, arguments: dict) -> str:
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=HEADERS) as client:
         # initialize
         await client.post(f"{BASE}/mcp", json={
             "jsonrpc": "2.0", "id": 1,
@@ -607,7 +615,8 @@ print(text)
   "mcpServers": {
     "example": {
       "type": "http",
-      "url": "http://localhost:8001/mcp"
+      "url": "http://localhost:8001/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
 }
@@ -639,7 +648,8 @@ With authentication (using mcp-remote bridge):
   "mcpServers": {
     "example": {
       "type": "http",
-      "url": "http://localhost:8001/mcp"
+      "url": "http://localhost:8001/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
 }
@@ -657,7 +667,8 @@ With authentication (using mcp-remote bridge):
         "name": "example",
         "transport": {
           "type": "http",
-          "url": "http://localhost:8001/mcp"
+          "url": "http://localhost:8001/mcp",
+          "headers": { "Authorization": "Bearer YOUR_TOKEN" }
         }
       }
     ]

@@ -2,7 +2,8 @@
 
 manifest `dependencies.python` 의 PEP 508 스펙을 현재 인터프리터 환경에 `uv pip install` 로 설치한다.
 - settings.addon_deps_install=False 면 설치를 건너뛰고 미충족 목록만 반환(운영자가 수동 설치)
-- settings.addon_deps_allowlist (쉼표 구분 패키지명): 비어 있으면 전체 허용, 지정 시 목록 외 패키지는 거부
+- settings.addon_deps_allowlist (쉼표 구분 패키지명): 미설치 패키지는 목록에 있어야만 설치. 비어 있으면 전체 거부,
+  `*` 는 전체 허용(명시적 opt-in — 업로드한 ZIP 이 임의 PyPI 패키지를 설치할 수 있음)
 - settings.addon_deps_find_links 지정 시 오프라인 wheel 디렉터리 우선(`--find-links`)
 - 실제 설치 전 `--dry-run` 으로 해석·충돌을 검사하고, 실패 시 설치를 시도하지 않는다
 - 설치 전 이미 충족된 스펙은 건너뜀 (importlib.metadata)
@@ -52,11 +53,12 @@ def _allowlist() -> set[str]:
 
 
 def check_allowlist(specs: list[str]) -> list[str]:
-    """허용목록 위반 스펙 목록 (빈 allowlist = 전체 허용)."""
-    allow = _allowlist()
-    if not allow:
+    """허용목록 위반 스펙 목록 (빈 allowlist = 전체 거부, `*` = 전체 허용)."""
+    if "*" in {x.strip() for x in (settings.addon_deps_allowlist or "").split(",")}:
         return []
-    return [s for s in specs if _norm(_dist_name(s)) not in allow]
+    allow = _allowlist()
+    # "이름 @ URL" 직접 참조는 이름만으로 출처를 보장할 수 없으므로 거부
+    return [s for s in specs if "@" in s or _norm(_dist_name(s)) not in allow]
 
 
 async def _run(cmd: list[str]) -> tuple[int, str]:
@@ -76,15 +78,16 @@ async def ensure(specs: list[str]) -> dict:
     result: dict = {"installed": [], "skipped": [], "missing": []}
     if not specs:
         return result
-    denied = check_allowlist(specs)
-    if denied:
-        raise DependencyError(
-            f"허용목록(ADDON_DEPS_ALLOWLIST)에 없는 의존성: {', '.join(denied)}"
-        )
     need = missing(specs)
     result["skipped"] = [s for s in specs if s not in need]
     if not need:
         return result
+    denied = check_allowlist(need)
+    if denied:
+        raise DependencyError(
+            f"허용목록(ADDON_DEPS_ALLOWLIST)에 없는 의존성: {', '.join(denied)} "
+            "— 검토 후 .env 의 ADDON_DEPS_ALLOWLIST 에 추가하거나 직접 설치하세요"
+        )
     if not settings.addon_deps_install:
         result["missing"] = need
         return result

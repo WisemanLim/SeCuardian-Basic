@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,6 +47,7 @@ _ZIP_CATALOG = Path(settings.addon_zip_path)
 _ZIP_TEMPLATE_NAMES = {"RagAgent", "ServiceAgent", "ShellAgent", "ToolProxyAgent", "UserManager"}
 _FRONT_DEPLOYED = Path(settings.addon_front_deployed_path)
 _MAX_SIZE = settings.addon_max_zip_mb * 1024 * 1024
+_MAX_META_SIZE = 1024 * 1024  # -meta.json 1 MB
 
 _COMPOSE_FILE = Path("/app/docker-compose.yml")
 _COMPOSE_BASE = [
@@ -126,10 +128,18 @@ _TYPE_TEMPLATE = {
 
 
 def _check_safe_names(zf: zipfile.ZipFile) -> None:
-    """경로 탐색 공격 방지: '..' 또는 절대 경로 포함 항목 차단 (압축 해제 前 검사)."""
-    for member in zf.namelist():
-        if ".." in member or member.startswith("/"):
-            raise ValueError(f"Unsafe path in ZIP: {member}")
+    """압축 해제·매니페스트 읽기 前 검사 — 경로 탐색·심볼릭 링크·과대 매니페스트 차단.
+
+    항목 수·해제 총량 한도는 addon_validator.scan_zip 이 패키지 종류별로 검사한다.
+    """
+    for m in zf.infolist():
+        name = m.filename
+        if ".." in name or "\\" in name or name.startswith("/"):
+            raise ValueError(f"Unsafe path in ZIP: {name}")
+        if stat.S_ISLNK(m.external_attr >> 16):
+            raise ValueError(f"Symbolic link in ZIP: {name}")
+        if name.endswith("-meta.json") and m.file_size > _MAX_META_SIZE:
+            raise ValueError(f"매니페스트 크기 초과: {name}")
 
 
 def _invalid_package_message(zip_stem: str) -> str:
@@ -1124,7 +1134,7 @@ async def upload_addon(
     if not file.filename or not file.filename.endswith(".zip"):
         raise HTTPException(status_code=400, detail="ZIP 파일만 허용됩니다")
 
-    raw = await file.read()
+    raw = await file.read(_MAX_SIZE + 1)
     return await _deploy_zip_bytes(raw, Path(file.filename).stem, force, user)
 
 

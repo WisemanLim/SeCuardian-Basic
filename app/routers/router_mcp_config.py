@@ -1,6 +1,7 @@
 """MCP Proxy 설정 관리 API — tbl_mcp_configs CRUD + 상태 확인 (F12 MCP)."""
 import json
 import logging
+import re
 import socket
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -20,11 +21,32 @@ class McpConfigBody(BaseModel):
     is_enabled: bool = True
 
 
-def _to_dict(row: dict) -> dict:
+_SECRET_ARG_RE = re.compile(r"(api[-_]?key|token(?!s)|secret|password|authorization)", re.IGNORECASE)
+
+
+def mask_secret_args(raw: list) -> list:
+    """`key:값` 커스텀인자 중 인증 값 마스킹 — `--header:<이름>:<값>` 은 이름만 남긴다."""
+    masked: list = []
+    for item in raw:
+        if isinstance(item, str) and ":" in item:
+            key, _, value = item.partition(":")
+            if key.strip() == "--header":
+                item = f"{key}:{value.partition(':')[0]}:***"
+            elif _SECRET_ARG_RE.search(key):
+                item = f"{key}:***"
+        masked.append(item)
+    return masked
+
+
+def _to_dict(row: dict, user: dict) -> dict:
+    extra_args = json.loads(row["extra_args"]) if row["extra_args"] else []
+    if user.get("role") not in ("supervisor", "admin"):
+        # api_key 는 서비스 계정 JWT 로 교환되므로 일반 사용자에게 노출 금지
+        extra_args = mask_secret_args(extra_args)
     return {
         "agent_key": row["agent_key"],
         "port": row["port"],
-        "extra_args": json.loads(row["extra_args"]) if row["extra_args"] else [],
+        "extra_args": extra_args,
         "is_enabled": bool(row["is_enabled"]),
         "created_at": row["created_at"],
         "updated_at": row.get("updated_at"),
@@ -32,9 +54,9 @@ def _to_dict(row: dict) -> dict:
 
 
 @router.get("/")
-async def list_mcp_configs(_: dict = Depends(get_current_user)):
+async def list_mcp_configs(user: dict = Depends(get_current_user)):
     rows = await fetch_all("SELECT * FROM tbl_mcp_configs ORDER BY agent_key")
-    return {"configs": [_to_dict(r) for r in rows]}
+    return {"configs": [_to_dict(r, user) for r in rows]}
 
 
 @router.get("/{agent_key}/status")
@@ -63,7 +85,7 @@ async def get_mcp_status(agent_key: str, _: dict = Depends(get_current_user)):
 
 
 @router.get("/{agent_key}")
-async def get_mcp_config(agent_key: str, _: dict = Depends(get_current_user)):
+async def get_mcp_config(agent_key: str, user: dict = Depends(get_current_user)):
     row = await fetch_one(
         f"SELECT * FROM tbl_mcp_configs WHERE agent_key = {_PH}",
         (agent_key,),
@@ -78,7 +100,7 @@ async def get_mcp_config(agent_key: str, _: dict = Depends(get_current_user)):
             "created_at": None,
             "updated_at": None,
         }
-    return _to_dict(row)
+    return _to_dict(row, user)
 
 
 @router.put("/{agent_key}")
@@ -139,7 +161,7 @@ async def upsert_mcp_config(
         f"SELECT * FROM tbl_mcp_configs WHERE agent_key = {_PH}",
         (agent_key,),
     )
-    return _to_dict(row)
+    return _to_dict(row, user)
 
 
 @router.delete("/{agent_key}", status_code=204)

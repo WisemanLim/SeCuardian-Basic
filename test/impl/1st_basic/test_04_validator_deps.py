@@ -64,13 +64,17 @@ def test_bundled_worker_zips_scan_clean():
 
 def test_deps_missing_and_allowlist():
     assert addon_deps.missing(["httpx", "no-such-package-xyz>=1"]) == ["no-such-package-xyz>=1"]
-    assert addon_deps.check_allowlist(["httpx"]) == []  # 빈 allowlist = 전체 허용
     from app.core.config import settings
     old = settings.addon_deps_allowlist
-    settings.addon_deps_allowlist = "httpx,requests"
     try:
+        settings.addon_deps_allowlist = ""
+        assert addon_deps.check_allowlist(["httpx"]) == ["httpx"]  # 빈 allowlist = 전체 거부
+        settings.addon_deps_allowlist = "*"
+        assert addon_deps.check_allowlist(["httpx"]) == []
+        settings.addon_deps_allowlist = "httpx,requests"
         assert addon_deps.check_allowlist(["HTTPX>=0.27"]) == []
         assert addon_deps.check_allowlist(["evilpkg"]) == ["evilpkg"]
+        assert addon_deps.check_allowlist(["httpx @ https://evil.example/x.whl"])
     finally:
         settings.addon_deps_allowlist = old
 

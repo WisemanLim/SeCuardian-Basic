@@ -1,4 +1,3 @@
-import axios from "axios";
 import client from "./client";
 
 export interface AddonAgent {
@@ -294,6 +293,7 @@ export interface McpGuide {
   protocol: string;
   active_tools_count: number;
   active_tools: McpTool[];
+  auth_header?: { name: string; value: string };  // 필요한 인증 헤더 (값은 플레이스홀더)
   client_configs: Record<string, McpClientConfig>;
   extra_args?: string[];                                   // custom args 원본 (#4)
   config?: Record<string, string | boolean>;              // key:val 파싱 설정 메타 (#4)
@@ -302,6 +302,6 @@ export interface McpGuide {
 }
 
 export async function getMcpAgentGuide(agentKey: string): Promise<McpGuide> {
-  const { data } = await axios.get<McpGuide>(`/mcp/${agentKey}/guide`);
+  const { data } = await client.get<McpGuide>(`/mcp/${agentKey}/guide`, { baseURL: "/" });
   return data;
 }

@@ -4,27 +4,17 @@
 """
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel
 
 from app.agents.orchestrator import Orchestrator
-from app.core.security import verify_token
+from app.core.deps import _bearer, get_current_user
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
-_bearer = HTTPBearer(auto_error=False)
 
 
-def _get_user_id(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> str | None:
-    if not creds:
-        return None
-    try:
-        return verify_token(creds.credentials).get("sub")
-    except Exception:
-        return None
-
-
-def _get_token(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> str | None:
-    return creds.credentials if creds else None
+def _get_token(creds: HTTPAuthorizationCredentials = Depends(_bearer)) -> str:
+    return creds.credentials
 
 
 class ChatRequest(BaseModel):
@@ -37,13 +27,13 @@ class ChatRequest(BaseModel):
 @router.post("/chat")
 async def chat(
     req: ChatRequest,
-    user_id: str | None = Depends(_get_user_id),
-    token: str | None = Depends(_get_token),
+    user: dict = Depends(get_current_user),
+    token: str = Depends(_get_token),
 ):
     orch = Orchestrator()
     result = await orch.run(
         req.message, req.history, req.model,
-        user_id=user_id, token=token, agent_key=req.agent_key,
+        user_id=user.get("sub"), token=token, agent_key=req.agent_key,
     )
     return {"response": result}
 
@@ -51,15 +41,15 @@ async def chat(
 @router.post("/chat/stream")
 async def chat_stream(
     req: ChatRequest,
-    user_id: str | None = Depends(_get_user_id),
-    token: str | None = Depends(_get_token),
+    user: dict = Depends(get_current_user),
+    token: str = Depends(_get_token),
 ):
     orch = Orchestrator()
 
     async def _gen():
         async for chunk in orch.stream(
             req.message, req.history, req.model,
-            user_id=user_id, token=token, agent_key=req.agent_key,
+            user_id=user.get("sub"), token=token, agent_key=req.agent_key,
         ):
             yield chunk
 

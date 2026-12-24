@@ -10,6 +10,7 @@ import {
   getSetupStatus,
   saveLlmProvider,
 } from "../../api/setup";
+import { isAuthenticated } from "../../store/auth";
 
 type Step =
   | "welcome"
@@ -149,7 +150,11 @@ export default function SetupWizard() {
     getSetupStatus()
       .then((status) => {
         if (status.completed) navigate("/login", { replace: true });
-        else if (status.has_supervisor) setStep("llm");
+        else if (status.has_supervisor) {
+          // 이후 단계는 관리자 토큰이 필요 — 로그인 후 /setup 으로 돌아와 이어서 진행
+          if (isAuthenticated()) setStep("llm");
+          else navigate("/login", { replace: true });
+        }
       })
       .catch(() => {})
       .finally(() => setChecking(false));
@@ -212,7 +217,7 @@ export default function SetupWizard() {
   async function handleComplete() {
     setLoading(true);
     try {
-      await completeSetup();
+      await completeSetup(wizardToken);
     } catch {
       /* ignore */
     } finally {
@@ -402,7 +407,7 @@ export default function SetupWizard() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              submit(() => saveLlmProvider(llm), "admin");
+              submit(() => saveLlmProvider(wizardToken, llm), "admin");
             }}
             className="space-y-4"
           >
@@ -455,7 +460,7 @@ export default function SetupWizard() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                submit(() => createAdmin(adm), "user");
+                submit(() => createAdmin(wizardToken, adm), "user");
               }}
               className="space-y-3"
             >
@@ -508,7 +513,7 @@ export default function SetupWizard() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                submit(() => createUser(usr), "done");
+                submit(() => createUser(wizardToken, usr), "done");
               }}
               className="space-y-3"
             >

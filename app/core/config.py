@@ -1,4 +1,5 @@
 """secuardian-basic — settings (env-driven)."""
+import logging
 import os
 import re
 from pathlib import Path
@@ -7,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 저장소 루트 (app/core/config.py → parents[2]). Addon 경로·SQL 경로의 CWD 비의존 기준 (PRD D1)
 BASE_DIR = Path(__file__).resolve().parents[2]
+
+logger = logging.getLogger("uvicorn.error")
 
 _env_file = f".env.{os.getenv('ENV', 'local')}"
 
@@ -107,7 +110,7 @@ class Settings(BaseSettings):
     # Addon 파이썬 의존성 자동 설치 (manifest dependencies.python — PRD F6)
     addon_deps_install: bool = True
     addon_deps_find_links: str = ""    # 오프라인 wheel 디렉터리 (선택)
-    addon_deps_allowlist: str = ""     # 쉼표 구분 패키지 허용목록. 빈 값 = 전체 허용
+    addon_deps_allowlist: str = ""     # 쉼표 구분 패키지 허용목록. 빈 값 = 신규 설치 전체 거부, * = 전체 허용
     addon_max_zip_mb: int = 10
 
     # MCP URL 외부 노출 호스트 (Docker/NAT 환경에서 host IP 명시)
@@ -128,4 +131,31 @@ class Settings(BaseSettings):
     agent_expose_protocol: str = ""  # "a2a,mcp" or ""
 
 
+# 플레이스홀더 JWT 키를 허용하는 개발 환경 — 그 외 ENV 는 모두 운영으로 간주
+_DEV_ENVS = {"local", "dev", "development"}
+# 코드 기본값 + .env.example / 문서에 공개된 예시 값
+_PLACEHOLDER_JWT_KEYS = {
+    "",
+    "change-me",
+    "change-me-in-production",
+    "change_me_32_chars_minimum",
+    "your-32-char-random-secret-here",
+    "<32자 이상 랜덤>",
+}
+
+
+def check_jwt_secret(s: Settings) -> None:
+    """공개된 플레이스홀더 JWT 키 차단 — 개발 환경은 경고, 그 외는 기동 실패."""
+    # docker --env-file 은 인라인 주석을 값에 포함하므로 " #" 이후는 제외하고 비교
+    if s.jwt_secret_key.split(" #", 1)[0].strip().lower() not in _PLACEHOLDER_JWT_KEYS:
+        return
+    if s.env.strip().lower() not in _DEV_ENVS:
+        raise RuntimeError(
+            f"JWT_SECRET_KEY 가 플레이스홀더 값입니다 (ENV={s.env}). "
+            "`openssl rand -hex 32` 등으로 생성한 값을 설정한 뒤 다시 기동하세요."
+        )
+    logger.warning("[config] JWT_SECRET_KEY 가 플레이스홀더 값입니다 — 개발 환경에서만 허용됩니다")
+
+
 settings = Settings()
+check_jwt_secret(settings)

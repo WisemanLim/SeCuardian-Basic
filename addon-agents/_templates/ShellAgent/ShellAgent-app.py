@@ -7,14 +7,17 @@
 
 보안 원칙 (읽기 전용 진단 전용):
   - supervisor/admin 만 실행 가능 (require_role)
-  - 실행 파일 allowlist — 첫 토큰(바이너리)이 허용 목록에 있어야 함
+  - 실행 파일 allowlist — 첫 토큰(바이너리)이 허용 목록에 있어야 함 (경로 지정 불가)
+  - 환경변수·파일 내용을 출력할 수 있는 옵션 차단 (_ARG_RULES)
   - 셸 메타문자(; | & ` $ > < 개행 등) 포함 시 거부 → 명령 체이닝·인젝션 차단
   - shell=False + shlex 파싱으로 실행 (셸 해석 없음)
   - 타임아웃 15초, 출력 64KB 제한
 
-docker.sock 이 컨테이너에 마운트되어 있어 `docker ps` 등 컨테이너 상태 점검이 가능합니다.
+docker·env·printenv·cat·head·tail·wc·ip 는 의도적으로 제외 — 호스트 장악(docker.sock),
+시크릿(환경변수·파일) 노출, 임의 명령 실행(ip netns exec) 경로가 됩니다.
 """
 import asyncio
+import re
 import shlex
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -28,9 +31,17 @@ router = APIRouter(tags=["shell-agent"])
 
 # 허용 바이너리 — 읽기 전용 진단 명령만. 필요 시 운영 정책에 맞춰 조정.
 _ALLOWED = {
-    "docker", "ps", "df", "free", "uptime", "uname", "whoami", "hostname",
-    "id", "date", "ss", "netstat", "ip", "ifconfig", "top", "vmstat",
-    "cat", "ls", "head", "tail", "wc", "env", "printenv", "du", "which", "echo",
+    "ps", "df", "free", "uptime", "uname", "whoami", "hostname",
+    "id", "date", "ss", "netstat", "ifconfig", "top", "vmstat",
+    "ls", "du", "which", "echo",
+}
+
+# 허용 바이너리라도 인자가 규칙에 맞아야 함 — `ps e`(환경변수), `date -f`·`du --files0-from`·`ss -F`(파일 읽기) 차단
+_ARG_RULES = {
+    "ps": re.compile(r"auxw{0,2}|-[AefFlHw]+"),
+    "date": re.compile(r"\+.*|-u|-R|-I"),
+    "du": re.compile(r"(?!--f).*"),
+    "ss": re.compile(r"-[^-FKD]+|\w[\w.:-]*"),
 }
 
 # 셸 메타문자 — 명령 체이닝/리다이렉션/치환 차단
@@ -41,8 +52,6 @@ _MAX_OUTPUT = 64 * 1024  # 64KB
 
 # 프리셋 — 프론트 버튼용. 서버 상태 점검 대표 명령.
 _PRESETS = [
-    {"label": "Docker 컨테이너", "cmd": "docker ps --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'"},
-    {"label": "Docker 리소스",   "cmd": "docker stats --no-stream --format 'table {{.Name}}\\t{{.CPUPerc}}\\t{{.MemUsage}}'"},
     {"label": "디스크 사용량",    "cmd": "df -h"},
     {"label": "메모리",          "cmd": "free -m"},
     {"label": "가동 시간",        "cmd": "uptime"},
@@ -72,12 +81,15 @@ def _validate(command: str) -> list[str]:
         raise HTTPException(status_code=400, detail=f"명령 구문 오류: {exc}")
     if not argv:
         raise HTTPException(status_code=400, detail="명령을 해석할 수 없습니다.")
-    binary = argv[0].rsplit("/", 1)[-1]  # 경로 접두 제거
+    binary = argv[0]
     if binary not in _ALLOWED:
         raise HTTPException(
             status_code=403,
             detail=f"'{binary}' 는 허용되지 않은 명령입니다. 허용: {', '.join(sorted(_ALLOWED))}",
         )
+    rule = _ARG_RULES.get(binary)
+    if rule and not all(rule.fullmatch(arg) for arg in argv[1:]):
+        raise HTTPException(status_code=403, detail=f"'{binary}' 에 허용되지 않은 옵션입니다.")
     return argv
 
 

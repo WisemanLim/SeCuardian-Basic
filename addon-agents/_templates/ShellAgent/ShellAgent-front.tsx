@@ -14,7 +14,7 @@ import client from "../../../api/client";
 const LOCALE: Record<string, Record<string, string>> = {
   ko: {
     desc: "서버 상태를 점검하는 진단 셸입니다 (읽기 전용 명령만 허용).",
-    placeholder: "명령 입력 후 Enter (예: docker ps)",
+    placeholder: "명령 입력 후 Enter (예: df -h)",
     run: "실행",
     running: "실행 중…",
     clear: "지우기",
@@ -25,7 +25,7 @@ const LOCALE: Record<string, Record<string, string>> = {
   },
   en: {
     desc: "Diagnostic shell for checking server status (read-only commands only).",
-    placeholder: "Type a command and press Enter (e.g. docker ps)",
+    placeholder: "Type a command and press Enter (e.g. df -h)",
     run: "Run",
     running: "Running…",
     clear: "Clear",

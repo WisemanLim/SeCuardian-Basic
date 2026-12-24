@@ -21,6 +21,7 @@ tmp/
 *~
 # test 원본 로그 비커밋 / raw test logs (test-runner standard)
 test/**/logs/
+test/**/result.txt
 
 # ===== AI / LLM 도구 =====
 .omc/

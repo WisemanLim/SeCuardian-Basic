@@ -373,10 +373,10 @@ MCP(Model Context Protocol) JSON-RPC 2.0 Streamable HTTP 전송 방식입니다.
 
 | 경로 | 메서드 | 설명 | 인증 |
 |------|--------|------|------|
-| `/mcp` | POST | 통합 MCP (모든 활성 Addon tools) | Bearer (선택) |
-| `/mcp/guide` | GET | 통합 MCP 가이드 + 클라이언트 설정 | 없음 |
-| `/mcp/{agent_key}` | POST | Per-agent MCP (특정 Agent tools만) | Bearer (선택) |
-| `/mcp/{agent_key}/guide` | GET | Per-agent 가이드 + 클라이언트 설정 | 없음 |
+| `/mcp` | POST | 통합 MCP (모든 활성 Addon tools) | Bearer |
+| `/mcp/guide` | GET | 통합 MCP 가이드 + 클라이언트 설정 | Bearer |
+| `/mcp/{agent_key}` | POST | Per-agent MCP (특정 Agent tools만) | Bearer |
+| `/mcp/{agent_key}/guide` | GET | Per-agent 가이드 + 클라이언트 설정 | Bearer |
 
 ### 5-2. MCP JSON-RPC 메시지 구조
 
@@ -395,6 +395,7 @@ MCP 클라이언트는 첫 연결 시 반드시 `initialize`를 호출합니다.
 
 ```bash
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
 ```
@@ -425,11 +426,13 @@ curl -X POST http://localhost:8001/mcp \
 ```bash
 # 통합 엔드포인트 — 모든 활성 Addon + 기본 Agent 도구
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
 # Per-agent 엔드포인트 — example Agent 도구만
 curl -X POST http://localhost:8001/mcp/example \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 ```
@@ -501,12 +504,14 @@ curl -X POST http://localhost:8001/mcp \
 ```bash
 # 리소스 목록
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":4,"method":"resources/list","params":{}}'
 # {"result": {"resources": [{"uri": "domain://context", "name": "Domain Context", "mimeType": "text/plain"}]}}
 
 # 리소스 읽기
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"domain://context"}}'
 ```
@@ -516,12 +521,14 @@ curl -X POST http://localhost:8001/mcp \
 ```bash
 # 프롬프트 목록
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":6,"method":"prompts/list","params":{}}'
 # {"result": {"prompts": [{"name": "system", "description": "Agent system prompt"}]}}
 
 # 시스템 프롬프트 조회
 curl -X POST http://localhost:8001/mcp \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":7,"method":"prompts/get","params":{"name":"system"}}'
 ```
@@ -530,10 +537,10 @@ curl -X POST http://localhost:8001/mcp \
 
 ```bash
 # 통합 가이드 — MCP URL, 활성 도구 목록, 클라이언트 설정 일괄 반환
-curl http://localhost:8001/mcp/guide
+curl http://localhost:8001/mcp/guide -H "Authorization: Bearer $TOKEN"
 
 # Per-agent 가이드 — proxy port 자동 할당 포함
-curl http://localhost:8001/mcp/example/guide
+curl http://localhost:8001/mcp/example/guide -H "Authorization: Bearer $TOKEN"
 ```
 
 ### 5-9. 메인 시스템에 MCP Agent 등록
@@ -570,9 +577,10 @@ import asyncio
 import httpx
 
 BASE = "http://localhost:8001"
+HEADERS = {"Authorization": "Bearer YOUR_TOKEN"}
 
 async def call_mcp_tool(tool_name: str, arguments: dict) -> str:
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=HEADERS) as client:
         # initialize
         await client.post(f"{BASE}/mcp", json={
             "jsonrpc": "2.0", "id": 1,
@@ -607,7 +615,8 @@ print(text)
   "mcpServers": {
     "example": {
       "type": "http",
-      "url": "http://localhost:8001/mcp"
+      "url": "http://localhost:8001/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
 }
@@ -639,7 +648,8 @@ print(text)
   "mcpServers": {
     "example": {
       "type": "http",
-      "url": "http://localhost:8001/mcp"
+      "url": "http://localhost:8001/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
 }
@@ -657,7 +667,8 @@ print(text)
         "name": "example",
         "transport": {
           "type": "http",
-          "url": "http://localhost:8001/mcp"
+          "url": "http://localhost:8001/mcp",
+          "headers": { "Authorization": "Bearer YOUR_TOKEN" }
         }
       }
     ]

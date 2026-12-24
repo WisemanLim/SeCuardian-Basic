@@ -16,7 +16,12 @@ import secrets
 import socket
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from jose import JWTError
+
+from app.core.deps import get_current_user
+from app.core.security import verify_token
+from app.routers.router_mcp_config import mask_secret_args
 
 logger = logging.getLogger("uvicorn.error")
 router = APIRouter(tags=["mcp"])
@@ -89,6 +94,10 @@ async def _get_agent_extra_args(agent_key: str) -> tuple[list[str], dict]:
         return [], {}
     if not isinstance(raw, list):
         return [], {}
+    return raw, _parse_extra_args(raw)
+
+
+def _parse_extra_args(raw: list) -> dict:
     parsed: dict = {}
     for item in raw:
         if not isinstance(item, str):
@@ -98,7 +107,7 @@ async def _get_agent_extra_args(agent_key: str) -> tuple[list[str], dict]:
             parsed[item[:idx]] = item[idx + 1:]
         elif item:
             parsed[item] = True
-    return raw, parsed
+    return parsed
 
 
 # ── MCP 서비스 인증 — x-api-key 검증 → 서비스 계정 JWT 발급 (#5) ──────────────
@@ -107,7 +116,7 @@ async def _get_agent_extra_args(agent_key: str) -> tuple[list[str], dict]:
 # extra_args `api_key:<키>` 또는 .env MCP_API_KEY 와 대조하고, 통과 시 관리자가 지정한
 # tbl_users 실계정(extra_args `auth_user:<user_id>` 또는 .env MCP_AUTH_USER)으로
 # JWT_SECRET_KEY 서명 토큰을 발급해 orchestrator/chat/내장/addon tool 에 권한 부여.
-# 우선순위: ① 요청 Authorization 헤더 ② x-api-key + auth_user (API 키 미설정 시 auth_user 만).
+# 우선순위: ① 요청 Authorization 헤더 ② x-api-key. 둘 다 없거나 틀리면 401 (전용 프록시 포트 포함).
 
 async def _mint_service_token(user_id: str) -> str | None:
     """tbl_users 활성 계정 조회 → 로그인과 동일한 페이로드로 JWT 발급."""
@@ -142,44 +151,53 @@ def _extra_api_key(extra_config: dict) -> str:
     return ""
 
 
-async def _resolve_auth_header(
-    agent_key: str | None, auth_header: str, api_key: str = "", trusted: bool = False,
-) -> str:
-    """Authorization 헤더가 없으면 x-api-key 검증 후 서비스 계정 JWT 로 대체.
+async def _resolve_auth_header(agent_key: str | None, auth_header: str, api_key: str = "") -> str:
+    """MCP 요청 인증 — 내부 API 호출에 사용할 Authorization 값을 반환, 실패 시 401.
 
-    API 키가 설정돼 있으면 반드시 일치해야 하며, 통과 시 auth_user 미지정이면
-    기본 관리자 계정(DEFAULT_ADMIN_USER_ID)으로 발급. 키 미설정 + auth_user 만
-    설정이면 무키 발급. 둘 다 미설정이면 빈 문자열(기존 동작 — 내부 API 401/403).
-
-    trusted=True — per-agent 전용 프록시 포트(관리자가 에이전트 관리에서 등록) 경유.
-    등록된 커스텀인자를 프록시가 대신 제시한 것으로 간주해 x-api-key 검증을 생략하고
-    서비스 계정 JWT 를 발급한다 (클라이언트는 헤더 불필요).
+    ① Authorization: Bearer <JWT> — 검증 후 그대로 사용
+    ② x-api-key — 설정된 키(per-agent 커스텀인자 우선, 없으면 MCP_API_KEY)와 일치하면
+       auth_user(미지정 시 DEFAULT_ADMIN_USER_ID) 서비스 계정 JWT 발급
+    전용 프록시 포트도 동일하게 검증한다 — 자격증명 없는 요청에는 토큰을 발급하지 않는다.
     """
+    unauthorized = HTTPException(
+        status_code=401, detail="Bearer token or x-api-key required",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
     if auth_header:
-        return auth_header
+        scheme, _, token = auth_header.partition(" ")
+        try:
+            if scheme.lower() != "bearer":
+                raise JWTError("Bearer token required")
+            verify_token(token.strip())
+        except JWTError:
+            raise unauthorized from None
+        return f"Bearer {token.strip()}"
     from app.core.config import settings
     extra_config: dict = {}
     if agent_key:
         _, extra_config = await _get_agent_extra_args(agent_key)
     expected_key = _extra_api_key(extra_config) or settings.mcp_api_key.strip()
-    user_id = str(extra_config.get("auth_user") or "").strip() or settings.mcp_auth_user.strip()
-    if expected_key:
-        if api_key:
-            # 클라이언트가 x-api-key 를 제시하면 채널과 무관하게 항상 검증
-            if not secrets.compare_digest(api_key, expected_key):
-                logger.warning("[mcp] x-api-key 불일치 (agent=%s)", agent_key or "-")
-                return ""
-        elif not trusted:
-            # 미제시 — 전용 프록시 포트(trusted)만 등록 커스텀인자로 대체 허용
-            logger.warning("[mcp] x-api-key 누락 (agent=%s)", agent_key or "-")
-            return ""
-    if trusted or expected_key:
-        # 키 검증 통과 또는 신뢰 채널 — 계정 미지정 시 기본 관리자 계정으로 발급
-        user_id = user_id or (settings.default_admin_user_id or "").strip()
-    if not user_id:
-        return ""
-    token = await _mint_service_token(user_id)
-    return f"Bearer {token}" if token else ""
+    if not api_key or not expected_key or not secrets.compare_digest(api_key.encode(), expected_key.encode()):
+        logger.warning("[mcp] 인증 실패 (agent=%s)", agent_key or "-")
+        raise unauthorized
+    user_id = (
+        str(extra_config.get("auth_user") or "").strip()
+        or settings.mcp_auth_user.strip()
+        or (settings.default_admin_user_id or "").strip()
+    )
+    minted = await _mint_service_token(user_id) if user_id else None
+    if not minted:
+        raise unauthorized
+    return f"Bearer {minted}"
+
+
+async def _mcp_auth(request: Request) -> str:
+    """MCP POST 엔드포인트 의존성 — 검증된 Authorization 값."""
+    return await _resolve_auth_header(
+        request.path_params.get("agent_key"),
+        request.headers.get("authorization", ""),
+        request.headers.get("x-api-key", ""),
+    )
 
 
 # ── Orchestrator / AI Assistant — 내장 대화형 에이전트 MCP 개방 (#2) ──────────
@@ -319,12 +337,16 @@ async def _exec_addon_tool(tool: dict, input_args: dict, auth_header: str) -> st
             return f"HTTP ERROR\n{json.dumps({'error': str(exc)})}"
 
 
+def _auth_header_hint(api_key: str) -> tuple[str, str]:
+    """가이드에 표시할 인증 헤더 (이름, 플레이스홀더) — 실제 키 값은 응답에 포함하지 않는다."""
+    return ("x-api-key", "<MCP_API_KEY>") if api_key else ("Authorization", "Bearer <TOKEN>")
+
+
 def _client_configs(agent_key: str, mcp_url: str, api_key: str = "") -> dict:
     # Claude Desktop 은 mcp-remote 브리지 사용 — API 키 설정 시 x-api-key 헤더를,
     # http(비 TLS) URL 은 mcp-remote 가 기본 거부하므로 --allow-http 를 기본 포함 (#6)
-    remote_args = ["mcp-remote", mcp_url]
-    if api_key:
-        remote_args += ["--header", f"x-api-key:{api_key}"]
+    name, value = _auth_header_hint(api_key)
+    remote_args = ["mcp-remote", mcp_url, "--header", f"{name}:{value}"]
     if mcp_url.startswith("http://"):
         remote_args.append("--allow-http")
     return {
@@ -334,11 +356,11 @@ def _client_configs(agent_key: str, mcp_url: str, api_key: str = "") -> dict:
         },
         "cursor": {
             "description": ".cursor/mcp.json 에 추가",
-            "config": {"mcpServers": {agent_key: {"type": "http", "url": mcp_url}}},
+            "config": {"mcpServers": {agent_key: {"type": "http", "url": mcp_url, "headers": {name: value}}}},
         },
         "vscode_continue": {
             "description": ".continue/config.json mcp 섹션에 추가",
-            "config": {"name": agent_key, "transport": {"type": "http", "url": mcp_url}},
+            "config": {"name": agent_key, "transport": {"type": "http", "url": mcp_url, "headers": {name: value}}},
         },
     }
 
@@ -346,7 +368,7 @@ def _client_configs(agent_key: str, mcp_url: str, api_key: str = "") -> dict:
 # ── Per-agent endpoints ───────────────────────────────────────────────────────
 
 @router.get("/mcp/guide")
-async def mcp_guide(request: Request):
+async def mcp_guide(request: Request, _: dict = Depends(get_current_user)):
     """전체 통합 MCP 가이드 (모든 활성 addon tools)."""
     from urllib.parse import urlparse
     server_host = _get_server_host()
@@ -366,10 +388,13 @@ async def mcp_guide(request: Request):
 
 
 @router.get("/mcp/{agent_key}/guide")
-async def mcp_agent_guide(agent_key: str, request: Request):
+async def mcp_agent_guide(agent_key: str, request: Request, _: dict = Depends(get_current_user)):
     """Per-agent MCP 가이드 — 활성 상태·tool 목록·클라이언트 설정 스니펫."""
     tools, prefix = await _get_agent_tools(agent_key)
-    extra_args, extra_config = await _get_agent_extra_args(agent_key)
+    raw_args, raw_config = await _get_agent_extra_args(agent_key)
+    # 가이드에는 인증 값을 마스킹해 노출
+    extra_args = mask_secret_args(raw_args)
+    extra_config = _parse_extra_args(extra_args)
 
     # MCP config 조회 — 읽기 전용. 포트 할당/기동은 PUT /api/mcp-configs/{agent_key}
     # (mcp_proxy_server.start) 에서만 수행 — 여기서 self-assign 하면 실제로 리스닝하는
@@ -408,9 +433,9 @@ async def mcp_agent_guide(agent_key: str, request: Request):
         mcp_url = f"http://{server_host}{port_part_a2a}/mcp/{agent_key}"
 
     # 서비스 인증 API 키 — extra_args `api_key`/`--header` 우선, 없으면 .env MCP_API_KEY (#5)
-    # 전용 프록시 포트는 헤더 없이도 동작(trusted)하나, 제시 시에도 유효 → 가이드에 포함 (#7)
+    # 값 자체는 노출하지 않고 어떤 헤더가 필요한지만 안내
     from app.core.config import settings
-    api_key = _extra_api_key(extra_config) or settings.mcp_api_key.strip()
+    api_key = _extra_api_key(raw_config) or settings.mcp_api_key.strip()
 
     return {
         "agent_key": agent_key,
@@ -433,36 +458,29 @@ async def mcp_agent_guide(agent_key: str, request: Request):
         ),
         "active_tools_count": len(tools),
         "active_tools": [{"name": t["name"], "description": t["description"]} for t in tools],
+        "auth_header": dict(zip(("name", "value"), _auth_header_hint(api_key))),
         "client_configs": _client_configs(agent_key, mcp_url, api_key),
     }
 
 
 @router.post("/mcp/{agent_key}")
-async def mcp_agent_endpoint(agent_key: str, body: dict, request: Request):
+async def mcp_agent_endpoint(agent_key: str, body: dict, auth_header: str = Depends(_mcp_auth)):
     """Per-agent MCP JSON-RPC 2.0 — 해당 agent의 API만 tool로 노출."""
-    return await mcp_agent_rpc(
-        agent_key, body,
-        auth_header=request.headers.get("authorization", ""),
-        api_key=request.headers.get("x-api-key", ""),
-    )
+    return await mcp_agent_rpc(agent_key, body, auth_header)
 
 
-async def mcp_agent_rpc(
-    agent_key: str, body: dict,
-    auth_header: str = "", api_key: str = "", trusted: bool = False,
-) -> dict:
-    """Per-agent MCP JSON-RPC 처리 본체.
+async def mcp_agent_rpc(agent_key: str, body: dict, auth_header: str) -> dict:
+    """Per-agent MCP JSON-RPC 처리 본체 (전용 프록시 포트와 공용).
 
-    trusted=True — mcp_proxy_server(전용 프록시 포트) 경유 호출. 관리자가 등록한
-    커스텀인자(api_key/auth_user)를 프록시가 대신 제시한 것으로 간주 (#7).
-    HTTP 로 스푸핑 불가 — FastAPI 라우트는 항상 trusted=False 로 위임.
+    auth_header 는 호출 전에 _resolve_auth_header 로 검증된 값이어야 한다.
     """
     method = body.get("method", "")
     id_ = body.get("id")
     params = body.get("params", {})
 
     if method == "initialize":
-        _, extra_config = await _get_agent_extra_args(agent_key)
+        extra_args, _ = await _get_agent_extra_args(agent_key)
+        extra_config = _parse_extra_args(mask_secret_args(extra_args))
         result = {
             "protocolVersion": params.get("protocolVersion", "2025-11-05"),
             "capabilities": {"tools": {}},
@@ -488,7 +506,6 @@ async def mcp_agent_rpc(
         matched = next((t for t in tools if t["name"] == tool_name), None)
         if not matched:
             return _err(id_, -32602, f"Unknown tool: {tool_name}")
-        auth_header = await _resolve_auth_header(agent_key, auth_header, api_key, trusted)
         # Orchestrator/AI 어시스턴트 도구는 Orchestrator.run() 직접 실행 (#2)
         if agent_key in _ORCHESTRATOR_TOOLS:
             result = await _exec_orchestrator_tool(agent_key, tool_input, auth_header)
@@ -502,12 +519,11 @@ async def mcp_agent_rpc(
 # ── Global endpoint ───────────────────────────────────────────────────────────
 
 @router.post("/mcp")
-async def mcp_endpoint(body: dict, request: Request):
+async def mcp_endpoint(body: dict, auth_header: str = Depends(_mcp_auth)):
     """통합 MCP JSON-RPC 2.0 — 모든 활성 addon tools 노출."""
     method = body.get("method", "")
     id_ = body.get("id")
     params = body.get("params", {})
-    auth_header = request.headers.get("authorization", "")
 
     if method == "initialize":
         return _ok(id_, {
@@ -529,8 +545,6 @@ async def mcp_endpoint(body: dict, request: Request):
     if method == "tools/call":
         tool_name = params.get("name", "")
         tool_input = params.get("arguments", {})
-        auth_header = await _resolve_auth_header(
-            None, auth_header, request.headers.get("x-api-key", ""))
         addon_tools = await _get_addon_tools()
         addon_tool = next((t for t in addon_tools if t["name"] == tool_name), None)
         if addon_tool:

@@ -7,6 +7,7 @@ import asyncio
 import logging
 
 import uvicorn
+from fastapi import HTTPException
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -20,19 +21,21 @@ _servers: dict[str, tuple[uvicorn.Server, asyncio.Task]] = {}
 
 def _make_agent_app(agent_key: str) -> Starlette:
     async def mcp_handler(request: Request):
+        from app.routers.router_mcp import _resolve_auth_header, mcp_agent_rpc
+        # FastAPI 의존성이 적용되지 않는 별도 앱 — 메인 /mcp 와 동일하게 Bearer 또는 x-api-key 검증
+        try:
+            auth_header = await _resolve_auth_header(
+                agent_key,
+                request.headers.get("authorization", ""),
+                request.headers.get("x-api-key", ""),
+            )
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
         try:
             body = await request.json()
         except Exception:
             return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
-        from app.routers.router_mcp import mcp_agent_rpc
-        # 전용 프록시 포트 = 관리자 등록 채널 (trusted) — 등록된 커스텀인자(api_key/
-        # auth_user)를 프록시가 대신 제시해 클라이언트는 x-api-key 헤더 불필요 (#7)
-        result = await mcp_agent_rpc(
-            agent_key, body,
-            auth_header=request.headers.get("authorization", ""),
-            api_key=request.headers.get("x-api-key", ""),
-            trusted=True,
-        )
+        result = await mcp_agent_rpc(agent_key, body, auth_header)
         return JSONResponse(result)
 
     return Starlette(routes=[Route("/mcp", mcp_handler, methods=["POST"])])

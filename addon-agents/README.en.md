@@ -142,7 +142,7 @@ Schema: `manifest.schema.json` · runtime validation: `app/services/addon_manife
 | `version` | ✓ | SemVer — used for version comparison on re-upload |
 | `agent_type` | ✓ | one of the 10 types below |
 | `categories` | | catalog classification (`security`, `utilities`, `template`, ...) |
-| `dependencies.python` | | pip specs — auto-installed at install time via `uv pip install` (`--dry-run` pre-check, `ADDON_DEPS_ALLOWLIST`, offline wheels via `ADDON_DEPS_FIND_LINKS`) |
+| `dependencies.python` | | pip specs — auto-installed at install time via `uv pip install` (`--dry-run` pre-check, `ADDON_DEPS_ALLOWLIST` — empty denies new installs, offline wheels via `ADDON_DEPS_FIND_LINKS`) |
 | `requires.core` / `requires.sdk` | | minimum core (`core_version=2.0.0`) / SDK (`1.0.0`) versions |
 | `requires.agents` | | prerequisite agent keys — unmet → 409 + install-order guidance |
 | `tables_owned` | | tables owned by the agent — **dropped on delete** |
@@ -264,7 +264,7 @@ If worker sources live in a repository, regenerate `{Name}_worker.zip` with `mak
 | Security | uploaded Python runs inside the API process — scan_zip CRITICAL blocking + supervisor/admin-only installs |
 | File size | zip max 10MB (`ADDON_MAX_ZIP_MB`) |
 | Frontend rebuild | `ADDON_WEB_REBUILD=none (default)\|compose\|webhook` — default performs no rebuild (docker.sock not mounted) |
-| Dependencies | `ADDON_DEPS_INSTALL` (default true) · `ADDON_DEPS_ALLOWLIST` · `ADDON_DEPS_FIND_LINKS` (config: `addon_deps_*`) |
+| Dependencies | `ADDON_DEPS_INSTALL` (default true) · `ADDON_DEPS_ALLOWLIST` (default empty = deny new packages, `*` = allow all, `name @ URL` specs refused) · `ADDON_DEPS_FIND_LINKS` (config: `addon_deps_*`) |
 | Isolation | agents with `governance.isolation_required=true` require an install confirmation step + all `required_env` set |
 
 ---
